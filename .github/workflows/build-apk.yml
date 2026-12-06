@@ -44,6 +44,16 @@ jobs:
       - name: Decode APK
         run: java -jar build/apktool.jar d --force -o build/decoded input/base.apk
 
+      - name: Verify original package name
+        run: |
+          EXPECTED='com.cqkct.fundo.health'
+          ACTUAL=$(grep -oP '(?<=package=")[^"]+' build/decoded/AndroidManifest.xml | head -1)
+          echo "Package: $ACTUAL"
+          test "$ACTUAL" = "$EXPECTED" || {
+            echo "ERROR: package name harus tetap $EXPECTED"
+            exit 1
+          }
+
       - name: Inject clock display
         run: python3 tools/inject_clock.py build/decoded
 
