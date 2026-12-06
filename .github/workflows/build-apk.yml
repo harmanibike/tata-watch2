@@ -1,0 +1,76 @@
+name: Build modified APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      apk_url:
+        description: 'Direct URL ke APK dasar yang valid (wajib HTTPS)'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Download APK base
+        env:
+          APK_URL: ${{ inputs.apk_url }}
+        run: |
+          case "$APK_URL" in https://*) ;; *) echo 'apk_url harus URL HTTPS langsung'; exit 1;; esac
+          mkdir -p build input
+          curl --fail --location --retry 3 --output input/base.apk "$APK_URL"
+          test -s input/base.apk
+          unzip -t input/base.apk >/dev/null
+          sha256sum input/base.apk
+
+      - name: Download Apktool
+        run: |
+          curl --fail --location --retry 3 \
+            --output build/apktool.jar \
+            https://github.com/iBotPeaches/Apktool/releases/download/v3.0.3/apktool_3.0.3.jar
+
+      - name: Decode APK
+        run: java -jar build/apktool.jar d --force -o build/decoded input/base.apk
+
+      - name: Inject clock display
+        run: python3 tools/inject_clock.py build/decoded
+
+      - name: Rebuild APK
+        run: java -jar build/apktool.jar b build/decoded --output build/tata-watch2-unsigned.apk
+
+      - name: Download Uber APK Signer
+        run: |
+          URL=$(curl --fail --silent https://api.github.com/repos/patrickfav/uber-apk-signer/releases/latest | \
+            python3 -c "import json,sys; d=json.load(sys.stdin); print(next(a['browser_download_url'] for a in d['assets'] if a['name'].endswith('.jar')))")
+          curl --fail --location --retry 3 --output build/uber-apk-signer.jar "$URL"
+
+      - name: Align and sign APK
+        run: |
+          mkdir -p build/signed
+          java -jar build/uber-apk-signer.jar \
+            --apks build/tata-watch2-unsigned.apk \
+            --out build/signed \
+            --allowResign
+          APK=$(find build/signed -maxdepth 1 -type f -name '*-aligned-signed.apk' -o -name '*-signed.apk' | head -1)
+          test -n "$APK"
+          cp "$APK" build/tata-watch2-clock.apk
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: tata-watch2-debug
+          path: build/tata-watch2-clock.apk
+          if-no-files-found: error
+          retention-days: 14
